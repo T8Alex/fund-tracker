@@ -210,9 +210,18 @@ def _learning_direction_lines(learning_summary: dict | None) -> list[str]:
                 + "。"
             )
         elif pending:
-            out.append(
-                f"{horizon} 日窗口待评估 {pending} 条，样本不足 20 条时只观察、不下结论。"
-            )
+            neutral_evaluated = int(bucket.get("neutral_evaluated") or 0)
+            if evaluated and neutral_evaluated >= evaluated * 0.5:
+                out.append(
+                    f"{horizon} 日窗口待评估 {pending} 条；已评估的 {evaluated} 条中"
+                    f"观察类占 {neutral_evaluated / evaluated * 100.0:.0f}%"
+                    f"（{neutral_evaluated} 条），方向性样本仅 {directional} 条，"
+                    "不足 20 条门槛时只观察、不下结论。"
+                )
+            else:
+                out.append(
+                    f"{horizon} 日窗口待评估 {pending} 条，样本不足 20 条时只观察、不下结论。"
+                )
     total = int(learning_summary.get("total") or 0)
     if total:
         out.append(f"累计已登记预测 {total} 条，按 2/5/20 日滚动回填、持续校准。")

@@ -52,6 +52,17 @@ SAMPLE_SCORECARD = {
     },
 }
 
+NEUTRAL_HEAVY_SCORECARD = {
+    "total": 600,
+    "horizons": {
+        2: {"directional": 0, "evaluated": 100, "hit": 0, "hit_rate": None,
+            "neutral_evaluated": 100, "pending": 100},
+        5: {"directional": 0, "evaluated": 100, "hit": 0, "hit_rate": None,
+            "neutral_evaluated": 100, "pending": 100},
+        20: {"directional": 0, "evaluated": 0, "pending": 140},
+    },
+}
+
 
 class PushModeTest(unittest.TestCase):
     def test_default_and_known_modes(self) -> None:
@@ -115,6 +126,17 @@ class ReviewDigestTest(unittest.TestCase):
             SAMPLE_ROWS, SAMPLE_MARKET, [], learning_summary=SAMPLE_SCORECARD,
         )
         self.assertIn("观察", text)
+
+    def test_neutral_heavy_scorecard_explains_gap(self) -> None:
+        """观察类占已评估多数时，digest 要解释方向样本缺口来自观察为主。"""
+        text = build_review_push(
+            "2 日", "2026-11-18", "range",
+            SAMPLE_ROWS, SAMPLE_MARKET, [],
+            learning_summary=NEUTRAL_HEAVY_SCORECARD,
+        )
+        self.assertIn("观察类占 100%", text)
+        self.assertIn("方向性样本仅 0 条", text)
+        self.assertIn("不足 20 条门槛时只观察", text)
 
     def test_empty_summary_is_graceful(self) -> None:
         text = build_review_push(

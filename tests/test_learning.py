@@ -107,7 +107,58 @@ class LearningRulesTest(unittest.TestCase):
             self.assertIn("观察", text)
             self.assertIn("观察类（不计命中率）", text)
             self.assertIn("我错在哪（自动提示）", text)
-            self.assertIn("样本不足 20 条", text)
+            self.assertIn("方向样本不足 20 条（当前 2 条）", text)
+
+    def test_render_conclusion_neutral_heavy(self) -> None:
+        """观察类占比 >= 50% 时，结论要解释“不是没记录，而是策略多为观察”。"""
+        summary = {
+            "module": "测试",
+            "total": 600,
+            "new_count": 0,
+            "pending": 104,
+            "horizons": {
+                2: {
+                    "total": 200, "evaluated": 100, "hit": 0, "miss": 0,
+                    "flat": 0, "neutral": 100, "pending": 100,
+                    "directional": 0, "hit_rate": None,
+                    "neutral_evaluated": 100, "neutral_down": 45,
+                    "neutral_avoid_rate": 45.0, "neutral_avg_return": -1.2,
+                    "avg_return": None, "avg_adverse": None,
+                },
+            },
+            "recent": [],
+            "best": None,
+            "worst": None,
+        }
+        text = render_learning_section(summary, "测试")
+        self.assertIn("观察类占 100%", text)
+        self.assertIn("方向性样本（买入/减仓）仅 0 条", text)
+        self.assertIn("这不是“没记录”", text)
+
+    def test_render_conclusion_directional_short(self) -> None:
+        """已评估里方向样本占多数但不足 20 条时，用简短结论。"""
+        summary = {
+            "module": "测试",
+            "total": 10,
+            "new_count": 0,
+            "pending": 0,
+            "horizons": {
+                2: {
+                    "total": 10, "evaluated": 10, "hit": 2, "miss": 4,
+                    "flat": 0, "neutral": 4, "pending": 0,
+                    "directional": 6, "hit_rate": 33.3,
+                    "neutral_evaluated": 4, "neutral_down": 1,
+                    "neutral_avoid_rate": 25.0, "neutral_avg_return": -0.5,
+                    "avg_return": 1.0, "avg_adverse": -2.0,
+                },
+            },
+            "recent": [],
+            "best": None,
+            "worst": None,
+        }
+        text = render_learning_section(summary, "测试")
+        self.assertIn("方向样本不足 20 条（当前 6 条）", text)
+        self.assertNotIn("这不是“没记录”", text)
 
     def test_pending_prediction_is_not_scored(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

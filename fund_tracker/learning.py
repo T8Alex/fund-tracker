@@ -566,11 +566,31 @@ def render_learning_section(summary: dict, module_label: str = "") -> str:
         ),
         default=0,
     )
+    evaluated = sum(
+        int(bucket.get("evaluated") or 0)
+        for bucket in (summary.get("horizons") or {}).values()
+    )
+    neutral_evaluated = sum(
+        int(bucket.get("neutral_evaluated") or 0)
+        for bucket in (summary.get("horizons") or {}).values()
+    )
+    neutral_share = (
+        neutral_evaluated / evaluated * 100.0 if evaluated else 0.0
+    )
     if directional < 20:
-        lines.append(
-            "> 结论：单个周期的方向样本不足 20 条，只记录、不调权重；"
-            "先看“最大不利”是否超出你的回撤承受力。"
-        )
+        if evaluated and neutral_share >= 50:
+            lines.append(
+                f"> 结论：已登记 **{total}** 条、已评估 {evaluated} 条，"
+                f"其中观察类占 {neutral_share:.0f}%（{neutral_evaluated} 条）；"
+                f"方向性样本（买入/减仓）仅 {directional} 条，不足 20 条门槛，"
+                "只记录、不调权重。这不是“没记录”，而是策略结论多为观察/复核；"
+                "先看“最大不利”是否超出你的回撤承受力。"
+            )
+        else:
+            lines.append(
+                f"> 结论：单个周期的方向样本不足 20 条（当前 {directional} 条），"
+                "只记录、不调权重；先看“最大不利”是否超出你的回撤承受力。"
+            )
     else:
         lines.append(
             "> 结论：已有单个周期方向样本达到 20 条，仍先做滚动验证；"
