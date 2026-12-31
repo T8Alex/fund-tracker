@@ -173,7 +173,7 @@ python3 -m stock_tracker schedule --uninstall
 | `report_dir` | `stock-reports` | 报告目录 |
 | `holdings_file` | `stock-data/holdings.json` | 实际持仓 |
 | `notify.webhook_url` | 空 | 股票追踪机器人 |
-| `notify.full_report` | `all` | 日报/2日/周/月都推完整版 |
+| `notify.full_report` | `digest` | `digest`=日报速览卡+多日三段式复盘（经验/学习/推荐方向，默认）；`all`=全部推完整版；`review`=只总结推全文；`none`=只推短摘要 |
 | `review.interval_trading_days` | `2` | 推荐间隔 |
 | `summary.weekly_enabled` | `true` | 周五总结 |
 | `summary.monthly_enabled` | `true` | 月末总结 |

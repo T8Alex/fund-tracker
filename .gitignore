@@ -2,6 +2,9 @@
 config.json
 stock-config.json
 model-review-config.json
+config.json.bak-*
+stock-config.json.bak-*
+model-review-config.json.bak-*
 data/
 reports/
 stock-reports/

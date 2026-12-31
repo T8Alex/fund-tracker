@@ -45,6 +45,7 @@ from .fetch import fetch_stock, is_stock_code, search_stock
 from .holdings import attach_holdings, holdings_path, load_holdings
 from .metrics import build_metrics
 from .report import (
+    _weighted_return,
     build_macro_section,
     enrich_rows,
     generate_daily_report,
@@ -63,6 +64,12 @@ from shared.market import market_history as market_history_from_series
 from shared.market import market_range as market_range_from_series
 from shared.exit_codes import exit_code_for_status
 from shared.run_ledger import RunLedger
+from shared.push_digest import (
+    build_daily_push,
+    build_review_push,
+    dispatch_push,
+    save_digest,
+)
 from shared.trading_calendar import (
     is_holiday_weekday,
     last_trading_day_of_month,
@@ -93,6 +100,26 @@ def _learning_series_loader(database: Database):
     return load
 
 
+def _learning_scorecard(
+    database: Database,
+    as_of: str,
+    *,
+    module: str = "股票",
+) -> dict:
+    """Structured prediction scorecard, shared by the report and push digest."""
+    evaluate_predictions(
+        database.path,
+        as_of,
+        _learning_series_loader(database),
+    )
+    return summarize_predictions(
+        database.path,
+        as_of=as_of,
+        report_kind="review",
+        module_label=module,
+    )
+
+
 def _learning_context(
     database: Database,
     as_of: str,
@@ -100,23 +127,58 @@ def _learning_context(
     module: str = "股票",
 ) -> str:
     try:
-        evaluate_predictions(
-            database.path,
-            as_of,
-            _learning_series_loader(database),
-        )
-        summary = summarize_predictions(
-            database.path,
-            as_of=as_of,
-            report_kind="review",
-            module_label=module,
-        )
+        summary = _learning_scorecard(database, as_of, module=module)
         return render_learning_section(summary, module)
     except Exception as exc:  # noqa: BLE001 - learning must not block the report
         return (
             "## 学习与复盘（自动）\n\n"
             f"_学习数据暂不可用：{exc}_\n"
         )
+
+
+def _save_period_digest(
+    database: Database,
+    path,
+    period_label: str,
+    report_date_text: str,
+    range_line: str,
+    enriched: list[dict],
+    market: list[dict],
+    alerts: list[dict],
+    holdings: dict | None,
+) -> None:
+    """Build and persist the concise three-section review digest (best effort)."""
+    try:
+        weighted, basis = _weighted_return(enriched, "ret_window", holdings)
+    except Exception:  # noqa: BLE001 - digest must not block the report
+        weighted, basis = None, ""
+    csi = next((item for item in (market or []) if item.get("name") == "沪深300"), None)
+    csi_window = None
+    if csi:
+        csi_window = csi.get("pct_window")
+        if csi_window is None:
+            csi_window = csi.get("pct_5d")
+    try:
+        scorecard = _learning_scorecard(database, report_date_text, module="股票")
+    except Exception:  # noqa: BLE001
+        scorecard = {}
+    digest = build_review_push(
+        period_label,
+        report_date_text,
+        range_line,
+        enriched,
+        market,
+        alerts,
+        weighted=weighted,
+        basis=basis,
+        csi_window=csi_window,
+        learning_summary=scorecard,
+        report_path=str(path),
+    )
+    try:
+        save_digest(path, digest)
+    except Exception as exc:  # noqa: BLE001
+        print(f"精简摘要保存失败：{exc}")
 
 
 def _record_learning(
@@ -234,8 +296,9 @@ def _weight_text(value: float | None) -> str:
 
 
 def _full_report_mode(config: dict) -> str:
-    mode = str(config.get("notify", {}).get("full_report", "review")).lower()
-    return mode if mode in {"none", "review", "all"} else "review"
+    # Backwards-compatible wrapper; canonical logic lives in shared.push_digest.
+    from shared.push_digest import push_mode
+    return push_mode(config)
 
 
 def _review_label(config: dict) -> str:
@@ -706,6 +769,17 @@ def _generate_review_if_due(
     if note:
         content = content.replace("\n## 一、", "\n" + note + "\n## 一、", 1)
     path = _save_review(BASE_DIR / config["report_dir"], run_date_text, content)
+    _save_period_digest(
+        database,
+        path,
+        f"{interval} 日",
+        run_date_text,
+        f"{report_start} → {run_date_text}（约 {interval} 个交易日）",
+        enriched,
+        market,
+        alerts,
+        holdings,
+    )
     summary = summary_text_review(run_date_text, enriched, alerts, str(path))
     database.save_review(run_date_text, report_start, run_date_text, summary, str(path))
     return path, summary, enriched
@@ -749,7 +823,7 @@ def _generate_summary_if_due(
         period_start = (first_current - timedelta(days=1)).isoformat()
         return_start = first_current.isoformat()
         period_label = "本月"
-        next_date = next_month_last_trading_day(report_date_text)
+        next_date = next_month_last_trading_day(report_date)
     else:
         raise ValueError(f"未知总结类型：{kind}")
 
@@ -826,6 +900,17 @@ def _generate_summary_if_due(
         content = content.replace("\n## 一、", "\n" + note + "\n## 一、", 1)
     path = _save_summary(
         BASE_DIR / config["report_dir"], kind, report_date_text, content
+    )
+    _save_period_digest(
+        database,
+        path,
+        period_label,
+        report_date_text,
+        f"{report_start} → {report_date_text}（{period_label}）",
+        enriched,
+        market,
+        alerts,
+        holdings,
     )
     summary = summary_text_summary(
         report_date_text, kind, enriched, alerts, str(path)
@@ -1262,18 +1347,33 @@ def cmd_run(args: argparse.Namespace) -> int:
     summary = summary_text_daily(
         run_date_text, enriched, all_alerts, str(report_path)
     )
+    try:
+        daily_digest = build_daily_push(
+            run_date_text,
+            market,
+            enriched,
+            all_alerts,
+            str(report_path),
+        )
+        save_digest(report_path, daily_digest)
+    except Exception as exc:  # noqa: BLE001 - digest must not block the report
+        print(f"日报精简摘要保存失败：{exc}")
     status = "ok" if not errors else ("partial" if rows else "failed")
     database.save_run(run_date_text, status, summary)
 
-    full_report_mode = _full_report_mode(config)
     notify_cfg = config.get("notify") or {}
     webhook_configured = bool((notify_cfg.get("webhook_url") or "").strip())
     sent = False
     if not args.no_notify:
-        if full_report_mode == "all":
-            sent = notify_report(config, "股票追踪日报", summary, report)
-        else:
-            sent = notify(config, "股票追踪日报", summary)
+        sent = dispatch_push(
+            config,
+            notify,
+            notify_report,
+            title="股票追踪日报",
+            summary=summary,
+            report_path=report_path,
+            is_period=False,
+        )
     price_dates = [str(row["price_date"]) for row in rows if row.get("price_date")]
     RunLedger(_ledger_path).record(
         job="stock-run",
@@ -1305,15 +1405,15 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(review_summary)
             print(f"{_review_label(config)}：{review_path}")
             if not args.no_notify:
-                if full_report_mode in {"review", "all"}:
-                    notify_report(
-                        config,
-                        f"股票追踪·{_review_label(config)}",
-                        review_summary,
-                        review_path.read_text(encoding="utf-8"),
-                    )
-                else:
-                    notify(config, f"股票追踪·{_review_label(config)}", review_summary)
+                dispatch_push(
+                    config,
+                    notify,
+                    notify_report,
+                    title=f"股票追踪·{_review_label(config)}",
+                    summary=review_summary,
+                    report_path=review_path,
+                    is_period=True,
+                )
 
     if rows and config.get("summary", {}).get("enabled", True):
         for kind, label in (("weekly", "周度总结"), ("monthly", "月度总结")):
@@ -1336,15 +1436,15 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(summary_message)
             print(f"{label}：{summary_path}")
             if not args.no_notify:
-                if full_report_mode in {"review", "all"}:
-                    notify_report(
-                        config,
-                        f"股票追踪·{label}",
-                        summary_message,
-                        summary_path.read_text(encoding="utf-8"),
-                    )
-                else:
-                    notify(config, f"股票追踪·{label}", summary_message)
+                dispatch_push(
+                    config,
+                    notify,
+                    notify_report,
+                    title=f"股票追踪·{label}",
+                    summary=summary_message,
+                    report_path=summary_path,
+                    is_period=True,
+                )
 
     print()
     print(summary)
@@ -1384,15 +1484,15 @@ def cmd_review(args: argparse.Namespace) -> int:
         return 1
     path, summary, _ = result
     if not args.no_notify:
-        if _full_report_mode(config) in {"review", "all"}:
-            notify_report(
-                config,
-                f"股票追踪·{label}",
-                summary,
-                path.read_text(encoding="utf-8"),
-            )
-        else:
-            notify(config, f"股票追踪·{label}", summary)
+        dispatch_push(
+            config,
+            notify,
+            notify_report,
+            title=f"股票追踪·{label}",
+            summary=summary,
+            report_path=path,
+            is_period=True,
+        )
     print(summary)
     print(f"推荐报告：{path}")
     return 0
@@ -1433,15 +1533,15 @@ def _cmd_summary(kind: str, args: argparse.Namespace) -> int:
         return 1
     path, summary, _ = result
     if not args.no_notify:
-        if _full_report_mode(config) in {"review", "all"}:
-            notify_report(
-                config,
-                f"股票追踪·{label}",
-                summary,
-                path.read_text(encoding="utf-8"),
-            )
-        else:
-            notify(config, f"股票追踪·{label}", summary)
+        dispatch_push(
+            config,
+            notify,
+            notify_report,
+            title=f"股票追踪·{label}",
+            summary=summary,
+            report_path=path,
+            is_period=True,
+        )
     print(summary)
     print(f"{label}：{path}")
     return 0

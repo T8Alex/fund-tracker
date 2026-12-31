@@ -11,6 +11,7 @@ from stock_tracker.cli import (
     _attach_meta,
     _build_review_rows,
     _drop_reused_webhook,
+    _generate_summary_if_due,
     _last_weekday_of_month,
     _review_due_info,
     _summary_period_key,
@@ -123,6 +124,25 @@ class StockCliRulesTest(unittest.TestCase):
             self.assertAlmostEqual(rows[0]["score_delta_window"], 5.0)
             self.assertEqual(rows[0]["category"], "银行")
             self.assertFalse(holdings["loaded"])
+
+    def test_generate_summary_if_due_monthly_passes_date_object(self) -> None:
+        """月末总结调用 next_month_last_trading_day 时必须传 date，不能传 ISO 字符串。
+
+        回归：stock_tracker/cli.py 曾把 report_date_text（str）传给该函数的
+        day: date 参数，导致每逢月末抛 `'str' object has no attribute 'year'`，
+        月度总结被外层吞掉只打印「月度总结生成失败」。
+        """
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database = Database(Path(temp_dir) / "stock.db")
+            database.init()
+            config = {"summary": {"enabled": True, "monthly_enabled": True}}
+            with patch(
+                "stock_tracker.cli._build_period_rows", return_value=([], {})
+            ):
+                result = _generate_summary_if_due(
+                    "monthly", database, config, None, "2026-12-31"
+                )
+            self.assertIsNone(result)
 
     def test_stock_webhook_must_not_reuse_fund_webhook(self) -> None:
         with patch(

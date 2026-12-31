@@ -23,10 +23,10 @@
     "macos": true,
     "webhook_url": "https://open.feishu.cn/open-apis/bot/v2/hook/YOUR_HOOK_ID",
     "webhook_secret": "YOUR_SECRET_HERE",
-    "full_report": "all"
+    "full_report": "digest"
   },
   "schedule": {
-    "hour": 20,
+    "hour": 17,
     "minute": 0
   },
   "review": {
@@ -50,7 +50,7 @@
     "usage_scope": "只允许用于本项目的新闻/公告/文章摘要、事实提炼和研究分析；不用于其他用途。",
     "daily": {
       "endpoint": "http://127.0.0.1:11436/v1/chat/completions",
-      "model": "qwen3.8:27b",
+      "model": "qwen4:35b-a3b",
       "timeout_seconds": 120,
       "max_tokens": 1600,
       "temperature": 0.1,

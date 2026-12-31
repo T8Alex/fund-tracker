@@ -66,7 +66,7 @@ def ai_config() -> dict:
         "release_after_call": False,
         "daily": {
             "endpoint": "http://127.0.0.1:11436/v1/chat/completions",
-            "model": "qwen3.8:27b",
+            "model": "qwen4:35b-a3b",
             "timeout_seconds": 10,
             "max_tokens": 1000,
             "temperature": 0.1,
@@ -139,7 +139,7 @@ class AiDigestTest(unittest.TestCase):
     def test_render_has_disclaimer_and_sources(self) -> None:
         result = {
             "content": _normalise_daily(daily_content()),
-            "model": "qwen3.8:27b",
+            "model": "qwen4:35b-a3b",
             "cached": False,
             "news": macro_snapshot()["news"],
         }
@@ -317,10 +317,10 @@ class AiDigestTest(unittest.TestCase):
             return_value={"models": [{"name": "deepseek-r1:32b"}]},
         ):
             self.assertTrue(_model_loaded(endpoint, "deepseek-r1:32b"))
-            self.assertFalse(_model_loaded(endpoint, "qwen3.8:27b"))
+            self.assertFalse(_model_loaded(endpoint, "qwen4:35b-a3b"))
 
     def test_call_local_unloads_only_when_cold(self) -> None:
-        payload = {"model": "qwen3.8:27b", "messages": []}
+        payload = {"model": "qwen4:35b-a3b", "messages": []}
         response = {
             "choices": [{"message": {"content": '{"ok": true}'}}]
         }
